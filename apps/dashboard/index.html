@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Centinela — Consola General de Cibercafé y Seguridad en Red</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <header class="border-b border-slate-800 bg-slate-900/90 px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+    <div class="flex items-center gap-3">
+      <div class="h-10 w-10 rounded-xl bg-violet-600 flex items-center justify-center font-bold text-xl shadow-lg">⚡</div>
+      <div>
+        <h1 class="text-xl font-bold text-white">CENTINELA <span class="text-xs font-mono bg-emerald-950 text-emerald-400 border border-emerald-700 px-2 py-0.5 rounded-full ml-2">CONSOLA GENERAL HOST</span></h1>
+        <p class="text-xs text-slate-400">Control de Sesiones, Mensajes Toast, Capturas de Pantalla y Auditoría de Infracciones en Vivo</p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button id="btnAdult" onclick="togglePolicy('blockAdult')" class="px-3 py-1.5 rounded-lg border text-xs font-semibold"></button>
+      <button id="btnPurchases" onclick="togglePolicy('blockPurchases')" class="px-3 py-1.5 rounded-lg border text-xs font-semibold"></button>
+      <button id="btnStrict" onclick="togglePolicy('strictMode')" class="px-3 py-1.5 rounded-lg border text-xs font-semibold"></button>
+      <button onclick="sessionCmd('ALL', 'LOCK')" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">🔒 Bloquear Todo</button>
+      <button onclick="sessionCmd('ALL', 'UNLOCK', 0)" class="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold">🔓 Desbloquear Todo</button>
+    </div>
+  </header>
+
+  <main class="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <section class="lg:col-span-8 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-400">🖥️ Estaciones Conectadas (<span id="stationCount">0</span>)</h2>
+        <div class="flex gap-2">
+          <input id="toastInput" placeholder="Escribe un mensaje Toast para todos los PCs..." class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-xs text-slate-100 w-72" />
+          <button onclick="sendGlobalToast()" class="bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs px-3 py-1.5 rounded-lg">💬 Enviar Toast</button>
+        </div>
+      </div>
+      <div id="stationsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+    </section>
+
+    <aside class="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col max-h-[82vh]">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-rose-400">🚨 Reporte de Infracciones (<span id="infCount">0</span>)</h2>
+        <span class="text-xs text-slate-400">En Vivo</span>
+      </div>
+      <div id="infractionsList" class="overflow-y-auto space-y-3 my-3 pr-1 flex-1"></div>
+    </aside>
+  </main>
+
+  <!-- Modal Captura -->
+  <div id="imgModal" onclick="closeModal()" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center p-6 z-50">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl p-4 max-w-5xl w-full" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="text-sm font-bold text-white">📸 Evidencia / Captura de Pantalla</h3>
+        <button onclick="closeModal()" class="text-xs bg-rose-600 px-3 py-1 rounded-lg font-bold">Cerrar</button>
+      </div>
+      <img id="modalImg" src="" class="w-full rounded-xl border border-slate-800 max-h-[75vh] object-contain" />
+    </div>
+  </div>
+
+  <script>
+    const SERVER_URL = window.CENTINELA_SERVER_URL || (window.location.hostname ? `${window.location.protocol}//${window.location.hostname}:3000` : 'http://127.0.0.1:3000');
+    const ADMIN_TOKEN_KEY = 'centinela_admin_token';
+    const ADMIN_TOKEN = window.localStorage.getItem(ADMIN_TOKEN_KEY) || window.prompt('Token administrativo de Centinela:') || '';
+    if (ADMIN_TOKEN) window.localStorage.setItem(ADMIN_TOKEN_KEY, ADMIN_TOKEN);
+    const socket = io(SERVER_URL, {
+      auth: { token: ADMIN_TOKEN },
+      extraHeaders: { 'x-centinela-admin-token': ADMIN_TOKEN },
+    });
+    let currentPolicy = { blockAdult: true, blockPurchases: true, strictMode: true };
+
+    function fmtTime(sec) {
+      if (!sec || sec <= 0) return 'LIBRE';
+      const m = Math.floor(sec / 60), s = sec % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function renderPolicyButtons() {
+      const a = document.getElementById('btnAdult');
+      a.textContent = `🔞 Adulto: ${currentPolicy.blockAdult ? 'BLOQUEADO' : 'PERMITIDO'}`;
+      a.className = `px-3 py-1.5 rounded-lg border text-xs font-semibold ${currentPolicy.blockAdult ? 'bg-rose-600/20 border-rose-500 text-rose-300' : 'bg-slate-800 border-slate-700 text-slate-400'}`;
+
+      const p = document.getElementById('btnPurchases');
+      p.textContent = `💳 Compras: ${currentPolicy.blockPurchases ? 'BLOQUEADAS' : 'PERMITIDAS'}`;
+      p.className = `px-3 py-1.5 rounded-lg border text-xs font-semibold ${currentPolicy.blockPurchases ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-slate-800 border-slate-700 text-slate-400'}`;
+
+      const st = document.getElementById('btnStrict');
+      st.textContent = `🛡️ Auto-Cierre: ${currentPolicy.strictMode ? 'ON' : 'OFF'}`;
+      st.className = `px-3 py-1.5 rounded-lg border text-xs font-semibold ${currentPolicy.strictMode ? 'bg-violet-600/20 border-violet-500 text-violet-300' : 'bg-slate-800 border-slate-700 text-slate-400'}`;
+    }
+
+    socket.on('admin:stations_state', (state) => {
+      const stations = state.stations || [];
+      const infractions = state.infractions || [];
+      if (state.policy) currentPolicy = state.policy;
+      renderPolicyButtons();
+
+      document.getElementById('stationCount').textContent = stations.length;
+      document.getElementById('infCount').textContent = infractions.length;
+
+      const grid = document.getElementById('stationsGrid');
+      if (stations.length === 0) {
+        grid.innerHTML = `<div class="col-span-2 bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-400">Esperando conexión de equipos con <code class="text-emerald-400">centinela-agent.exe</code>...</div>`;
+      } else {
+        grid.innerHTML = stations.map(st => `
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between">
+            <div>
+              <div class="flex items-center justify-between mb-2">
+                <div>
+                  <span class="font-bold text-white">${st.stationId}</span>
+                  <span class="text-xs text-slate-400 ml-2">${st.ipAddress} • ${st.windowsUser}</span>
+                </div>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${st.status === 'LOCKED' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'}">${st.status}</span>
+              </div>
+              <div class="bg-slate-950/70 rounded-xl p-3 mb-3 text-xs space-y-1 border border-slate-800">
+                <div class="flex justify-between"><span class="text-slate-400">⏱️ Tiempo:</span><span class="font-mono font-bold text-emerald-400">${fmtTime(st.remainingSeconds)}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">⚙️ CPU / RAM:</span><span class="font-mono">${st.cpuPercent}% / ${st.ramPercent}%</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">🌐 Conexión:</span><span class="font-mono ${st.connectionState === 'CONNECTED' ? 'text-emerald-400' : 'text-amber-300'}">${st.connectionState || st.status} · reconexiones ${st.reconnectCount || 0}</span></div>
+                <div class="truncate text-slate-300"><span class="text-slate-500">📍 Ubicación:</span> ${st.lastLocation ? `${Number(st.lastLocation.latitude).toFixed(4)}, ${Number(st.lastLocation.longitude).toFixed(4)} · ${st.lastLocation.source} · ${st.lastLocation.accuracyMeters == null ? 'precisión no disponible' : st.lastLocation.accuracyMeters > 1000 ? 'baja precisión' : `±${st.lastLocation.accuracyMeters} m`} · ${new Date(st.lastLocation.timestamp).toLocaleString()}` : 'No disponible'}</div>
+                <div class="truncate text-slate-300"><span class="text-slate-500">🪟 Ventana:</span> ${st.activeWindowTitle || 'Escritorio'}</div>
+                <div class="flex justify-between"><span class="text-slate-400">🚨 Infracciones:</span><span class="font-bold text-rose-400">${st.infractionCount || 0}</span></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-xs">
+              <button onclick="sessionCmd('${st.stationId}', 'START_TIMED', 30)" class="bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 py-1.5 rounded-lg font-semibold">▶️ 30m</button>
+              <button onclick="sessionCmd('${st.stationId}', 'START_TIMED', 60)" class="bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 py-1.5 rounded-lg font-semibold">▶️ 60m</button>
+              <button onclick="sessionCmd('${st.stationId}', 'ADD_TIME', 15)" class="bg-sky-600/20 border border-sky-500/40 text-sky-300 py-1.5 rounded-lg font-semibold">➕ 15m</button>
+              <button onclick="sessionCmd('${st.stationId}', 'LOCK')" class="bg-rose-600/20 border border-rose-500/40 text-rose-300 py-1.5 rounded-lg font-semibold">🔒 Bloquear</button>
+              <button onclick="sessionCmd('${st.stationId}', 'UNLOCK', 0)" class="bg-slate-800 text-slate-200 py-1.5 rounded-lg font-semibold">🔓 Libre</button>
+              <button onclick="screenshotCmd('${st.stationId}')" class="bg-violet-600/20 border border-violet-500/40 text-violet-300 py-1.5 rounded-lg font-semibold">📸 Captura</button>
+              <button onclick="cameraCmd('${st.stationId}')" class="col-span-3 bg-sky-600/20 border border-sky-500/40 text-sky-300 py-1.5 rounded-lg font-semibold">📷 Verificación con consentimiento</button>
+              <button onclick="locationCmd('${st.stationId}')" class="col-span-2 bg-cyan-600/20 border border-cyan-500/40 text-cyan-300 py-1.5 rounded-lg font-semibold">📍 Solicitar ubicación</button>
+              <button onclick="deleteLocation('${st.stationId}')" class="col-span-1 bg-slate-800 text-slate-300 py-1.5 rounded-lg font-semibold">🗑️</button>
+            </div>
+          </div>
+        `).join('');
+      }
+
+      const infList = document.getElementById('infractionsList');
+      if (infractions.length === 0) {
+        infList.innerHTML = `<div class="text-center py-8 text-xs text-slate-500">Sin infracciones registradas.</div>`;
+      } else {
+        infList.innerHTML = infractions.map(inf => `
+          <div class="bg-slate-950 border border-rose-900/50 rounded-xl p-3 space-y-1">
+            <div class="flex justify-between items-center">
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-rose-600 text-white">${inf.category}</span>
+              <span class="text-[11px] text-slate-400 font-mono">${(inf.timestamp || '').slice(11, 19)}</span>
+            </div>
+            <div class="text-xs font-bold text-slate-200">${inf.stationId} <span class="text-slate-400 font-normal">(${inf.windowsUser})</span></div>
+            <div class="text-xs text-amber-300">Regla: <code>${inf.matchedRule}</code></div>
+            <div class="text-[11px] text-slate-400 truncate">Ventana: "${inf.windowTitle}"</div>
+            <div class="flex justify-between items-center pt-1">
+              <span class="text-[10px] text-emerald-400 font-semibold">${inf.actionTaken}</span>
+              ${inf.screenshotUrl ? `<button onclick="openModal('${SERVER_URL}${inf.screenshotUrl}')" class="text-xs text-sky-400 hover:underline font-semibold">🖼️ Ver Captura</button>` : ''}
+            </div>
+          </div>
+        `).join('');
+      }
+    });
+
+    socket.on('admin:screenshot_ready', (data) => {
+      if (data.screenshotUrl) openModal(SERVER_URL + data.screenshotUrl);
+    });
+
+    function sessionCmd(targetStationId, action, durationMinutes = 0) {
+      socket.emit('admin:dispatch_session', { targetStationId, action, durationMinutes });
+    }
+    function screenshotCmd(targetStationId) {
+      socket.emit('admin:dispatch_screenshot', { targetStationId });
+    }
+    async function cameraCmd(stationId) {
+      const response = await fetch(`${SERVER_URL}/api/camera/session`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-centinela-admin-token': ADMIN_TOKEN },
+        body: JSON.stringify({ stationId, requestedBy: 'dashboard-admin' }),
+      });
+      const data = await response.json();
+      if (!data.ok) alert(`No se pudo solicitar la cámara: ${data.error || 'error'}`);
+    }
+    async function locationCmd(stationId) {
+      const response = await fetch(`${SERVER_URL}/api/location/request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-centinela-admin-token': ADMIN_TOKEN },
+        body: JSON.stringify({ stationId, requestedBy: 'dashboard-admin' }),
+      });
+      const data = await response.json();
+      if (!data.ok) alert(`No se pudo solicitar la ubicación: ${data.error || 'error'}`);
+    }
+    async function deleteLocation(stationId) {
+      if (!confirm('¿Borrar la última lectura de ubicación de esta estación?')) return;
+      await fetch(`${SERVER_URL}/api/stations/${encodeURIComponent(stationId)}/location-history`, {
+        method: 'DELETE', headers: { 'x-centinela-admin-token': ADMIN_TOKEN },
+      });
+    }
+    function sendGlobalToast() {
+      const input = document.getElementById('toastInput');
+      if (!input.value.trim()) return;
+      socket.emit('admin:dispatch_toast', { targetStationId: 'ALL', title: 'Mensaje del Administrador', message: input.value.trim(), type: 'info' });
+      input.value = '';
+    }
+    function togglePolicy(key) {
+      currentPolicy[key] = !currentPolicy[key];
+      socket.emit('admin:dispatch_policy', { targetStationId: 'ALL', policy: currentPolicy });
+    }
+    function openModal(url) {
+      document.getElementById('modalImg').src = url;
+      document.getElementById('imgModal').classList.remove('hidden');
+    }
+    function closeModal() {
+      document.getElementById('imgModal').classList.add('hidden');
+    }
+  </script>
+</body>
+</html>

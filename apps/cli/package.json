@@ -1,0 +1,21 @@
+{
+  "name": "@centinela/cli",
+  "version": "1.0.0",
+  "description": "Centinela CLI - Consola de linea de comandos y monitor TUI en tiempo real",
+  "bin": {
+    "centinela": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "ts-node src/index.ts"
+  },
+  "dependencies": {
+    "commander": "^12.0.0",
+    "socket.io-client": "^4.7.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.0"
+  }
+}

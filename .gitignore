@@ -1,0 +1,28 @@
+node_modules/
+
+# Python and Windows build artifacts
+__pycache__/
+*.py[cod]
+apps/client-agent/build/
+apps/client-agent/build-*/
+apps/client-agent/dist/
+apps/client-agent/dist-*/
+apps/client-agent/*.spec
+
+# Generated server artifacts and local runtime data
+apps/server/dist/
+apps/server/data/
+apps/server/uploads/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS/editor files
+desktop.ini
+.DS_Store
+.idea/
+.vscode/
