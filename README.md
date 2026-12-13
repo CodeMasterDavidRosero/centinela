@@ -109,6 +109,10 @@ CENTINELA_TLS_CERT_FILE=<ruta-al-certificado>
 CENTINELA_TLS_KEY_FILE=<ruta-a-la-clave>
 CENTINELA_LOCATION_ENABLED=false
 CENTINELA_CHAT_DATA_KEY=<32-bytes-en-hex-o-base64>
+# Clasificación ambiental opcional en el cliente; sin modelo devuelve INDETERMINADO
+CENTINELA_CAMERA_MODEL=<ruta-a-modelo-onnx-aprobado>
+CENTINELA_CAMERA_LABELS=AULA,EXTERIOR,INTERIOR_NO_CLASIFICADO
+CENTINELA_CAMERA_MIN_CONFIDENCE=0.70
 # OAuth oficial (configura solo el proveedor que vaya a usarse)
 CENTINELA_DISCORD_OAUTH_AUTH_URL=<url-de-autorizacion>
 CENTINELA_DISCORD_OAUTH_TOKEN_URL=<url-de-token>
@@ -162,6 +166,7 @@ Para validar los estados de pérdida de red y reconexión del agente:
 
 ```powershell
 python .\scripts\client-resilience-test.py
+python .\scripts\local-classifier-test.py
 ```
 
 Antes de producción, valida la configuración sin mostrar secretos:
@@ -195,7 +200,7 @@ El servidor ya incluye el flujo OAuth genérico de autorización e intercambio d
 Pendientes de cierre externo:
 
 - Conectar credenciales y revisión de permisos de cada proveedor OAuth/bot/webhook.
-- Incorporar un modelo local aprobado para clasificación ambiental; sin modelo, el agente devuelve `INDETERMINADO`.
+- Proporcionar un modelo ONNX local aprobado y sus etiquetas para activar la clasificación; sin modelo, el adaptador devuelve `INDETERMINADO`.
 - Configurar y probar la red VPN real (WireGuard, Tailscale o Headscale) con certificados válidos.
 
 ## 4. Prompt de mejoras futuras
@@ -214,7 +219,7 @@ Pendientes de cierre externo:
 > - [x] Capturar exactamente 6 imágenes, separadas por 10 segundos, y detenerse automáticamente.
 > - [x] No activar micrófono, grabación de video continua ni captura silenciosa al iniciar Windows.
 > - [x] Permitir cancelar la secuencia localmente en cualquier momento.
-> - [ ] Procesar, cuando sea posible, la clasificación en el cliente y devolver solo resultado, confianza y evidencia autorizada.
+> - [x] Procesar, cuando sea posible, la clasificación en el cliente y devolver solo resultado, confianza y evidencia autorizada.
 > - [x] Usar categorías prudentes: `AULA`, `EXTERIOR`, `INTERIOR_NO_CLASIFICADO` o `INDETERMINADO`; no afirmar una ubicación exacta ni aplicar sanciones automáticas por una predicción.
 > - [x] No guardar ni transmitir imágenes sin una acción explícita, registrada y autorizada.
 > - [x] Cifrar la transmisión, limitar la retención y eliminar automáticamente las imágenes al vencer el plazo.
@@ -288,4 +293,4 @@ Pendientes de cierre externo:
 > 5. [ ] Un agente conectado por VPN aparece en el dashboard y conserva reconexión segura.
 > 6. [x] Las pruebas cubren permisos denegados, pérdida de red, revocación, expiración de tokens y eliminación de datos.
 
-**Estado:** las primeras iteraciones de A, B, C y D están implementadas con permisos, privacidad, autenticación, auditoría y eliminación controlada. El criterio de pruebas ya cubre denegaciones, pérdida de conectividad simulada, revocación, expiración y eliminación. El punto que sigue sin marcar requiere validar un agente real sobre una VPN gestionada; también queda pendiente un modelo local de clasificación ambiental.
+**Estado:** las primeras iteraciones de A, B, C y D están implementadas con permisos, privacidad, autenticación, auditoría y eliminación controlada. El adaptador de clasificación local ya está implementado y falla de forma segura sin un modelo aprobado. El punto que sigue sin marcar requiere validar un agente real sobre una VPN gestionada.

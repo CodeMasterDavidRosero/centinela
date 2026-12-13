@@ -17,6 +17,7 @@ except ImportError:  # pragma: no cover - optional until camera use is enabled
 
 import tkinter as tk
 from tkinter import messagebox
+from local_classifier import LocalEnvironmentalClassifier
 
 
 class CameraVerificationManager:
@@ -31,10 +32,18 @@ class CameraVerificationManager:
         camera_index: int,
         on_result: Callable[[dict], None],
         on_audit: Callable[[str, dict], None],
+        model_path: str = "",
+        model_labels=(),
+        model_min_confidence: float = 0.70,
     ):
         self.root = root
         self.station_id = station_id
         self.camera_index = camera_index
+        self.classifier = LocalEnvironmentalClassifier(
+            model_path=model_path,
+            labels=model_labels,
+            min_confidence=model_min_confidence,
+        )
         self.on_result = on_result
         self.on_audit = on_audit
         self._cancel_event = threading.Event()
@@ -104,6 +113,7 @@ class CameraVerificationManager:
     def _capture_worker(self, session_id: str, requested_by: str) -> None:
         captured = 0
         camera = None
+        observations = []
         try:
             if cv2 is None:
                 self.on_audit("CAMERA_ERROR", {"sessionId": session_id, "reason": "OPENCV_NOT_INSTALLED"})
@@ -116,27 +126,25 @@ class CameraVerificationManager:
             for index in range(self.CAPTURE_COUNT):
                 if self._cancel_event.is_set():
                     return
-                ok, _frame = camera.read()
+                ok, frame = camera.read()
                 if not ok:
                     self.on_audit("CAMERA_ERROR", {"sessionId": session_id, "reason": "FRAME_CAPTURE_FAILED", "index": index})
                     return
+                observations.append(self.classifier.classify(frame))
                 # The frame is intentionally discarded: no file, buffer upload, or image evidence.
                 captured += 1
                 if index < self.CAPTURE_COUNT - 1 and self._cancel_event.wait(self.INTERVAL_SECONDS):
                     return
 
-            self.on_result(
-                {
+            classification = self.classifier.aggregate(observations)
+            self.on_result({
                     "sessionId": session_id,
                     "stationId": self.station_id,
                     "requestedBy": requested_by,
-                    "classification": "INDETERMINADO",
-                    "confidence": 0.0,
-                    "evidenceAuthorized": False,
+                    **classification,
                     "capturedCount": captured,
                     "capturedAt": datetime.now(timezone.utc).isoformat(),
-                }
-            )
+                })
             self.on_audit("CAMERA_COMPLETE", {"sessionId": session_id, "capturedCount": captured})
         finally:
             if camera is not None:

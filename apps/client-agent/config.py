@@ -13,6 +13,12 @@ UDP_DISCOVERY_PORT = 41234
 SHARED_AGENT_TOKEN = os.environ.get("CENTINELA_AGENT_TOKEN", "")
 CAMERA_ENABLED = os.environ.get("CENTINELA_CAMERA_ENABLED", "false").lower() == "true"
 CAMERA_INDEX = int(os.environ.get("CENTINELA_CAMERA_INDEX", "0"))
+CAMERA_MODEL_PATH = os.environ.get("CENTINELA_CAMERA_MODEL", "").strip()
+CAMERA_LABELS = tuple(filter(None, (value.strip() for value in os.environ.get("CENTINELA_CAMERA_LABELS", "").split(","))))
+try:
+    CAMERA_MIN_CONFIDENCE = max(0.0, min(1.0, float(os.environ.get("CENTINELA_CAMERA_MIN_CONFIDENCE", "0.70"))))
+except ValueError:
+    CAMERA_MIN_CONFIDENCE = 0.70
 LOCATION_ENABLED = os.environ.get("CENTINELA_LOCATION_ENABLED", "false").lower() == "true"
 
 
