@@ -37,3 +37,16 @@ export function encryptChatContent(content: string): EncryptedChatPayload | unde
     authTag: cipher.getAuthTag().toString('base64'),
   };
 }
+
+export function encryptSecretContent(content: string): EncryptedChatPayload | undefined {
+  const key = getDataKey();
+  if (!key) return undefined;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(content, 'utf8'), cipher.final()]);
+  return {
+    ciphertext: ciphertext.toString('base64'),
+    iv: iv.toString('base64'),
+    authTag: cipher.getAuthTag().toString('base64'),
+  };
+}

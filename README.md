@@ -109,6 +109,12 @@ CENTINELA_TLS_CERT_FILE=<ruta-al-certificado>
 CENTINELA_TLS_KEY_FILE=<ruta-a-la-clave>
 CENTINELA_LOCATION_ENABLED=false
 CENTINELA_CHAT_DATA_KEY=<32-bytes-en-hex-o-base64>
+# OAuth oficial (configura solo el proveedor que vaya a usarse)
+CENTINELA_DISCORD_OAUTH_AUTH_URL=<url-de-autorizacion>
+CENTINELA_DISCORD_OAUTH_TOKEN_URL=<url-de-token>
+CENTINELA_DISCORD_OAUTH_CLIENT_ID=<client-id>
+CENTINELA_DISCORD_OAUTH_CLIENT_SECRET=<client-secret>
+CENTINELA_DISCORD_OAUTH_REDIRECT_URI=<redirect-uri-https>
 # Opcional: rutas aisladas para datos y capturas
 CENTINELA_DATA_DIR=<ruta-de-datos>
 CENTINELA_UPLOADS_DIR=<ruta-de-capturas>
@@ -144,6 +150,26 @@ Con el servidor levantado y `CENTINELA_ADMIN_TOKEN` definido en la sesión actua
 .\scripts\security-smoke-test.ps1 -BaseUrl http://127.0.0.1:3000
 ```
 
+Para probar cifrado de mensajes y roles:
+
+```powershell
+.\scripts\security-smoke-test.ps1 `
+  -BaseUrl http://127.0.0.1:3000 `
+  -TestEncryptedMessages
+```
+
+Para validar los estados de pérdida de red y reconexión del agente:
+
+```powershell
+python .\scripts\client-resilience-test.py
+```
+
+Antes de producción, valida la configuración sin mostrar secretos:
+
+```powershell
+.\scripts\production-config-check.ps1 -ServerUrl https://<dominio> -Ngrok
+```
+
 La prueba verifica rechazo sin token, bloqueo de scopes privados, ciclo de integración crear/revocar/borrar, revocación de estación, solicitud/cancelación de cámara y borrado de ubicación.
 
 Para validar un endpoint Ngrok ya publicado:
@@ -164,7 +190,7 @@ También puedes iniciar el túnel desde el proyecto con:
 .\scripts\start-ngrok-tunnel.ps1 -Port 3000
 ```
 
-La integración completa con proveedores OAuth/webhooks, clasificación ambiental local y despliegue WireGuard/Tailscale quedan como siguientes incrementos antes de marcar todos los criterios de aceptación. También se añadieron diagnóstico de conexión, validación de configuración al iniciar, límites básicos de acceso, tokens con caducidad, revocación por estación, cifrado de mensajes y roles administrativos.
+El servidor ya incluye el flujo OAuth genérico de autorización e intercambio de código para un proveedor oficial configurado, con estado de un solo uso, expiración de 10 minutos, cifrado de tokens y revocación. Todavía deben configurarse y aprobarse las credenciales y scopes reales de cada proveedor. También se añadieron diagnóstico de conexión, validación de configuración al iniciar, límites básicos de acceso, tokens con caducidad, revocación por estación, cifrado de mensajes y roles administrativos.
 
 Pendientes de cierre externo:
 
@@ -200,7 +226,7 @@ Pendientes de cierre externo:
 >
 > Requisitos:
 >
-> - [ ] Usar OAuth, bots, webhooks o exportaciones iniciadas por el propietario de la cuenta.
+> - [x] Usar OAuth, bots, webhooks o exportaciones iniciadas por el propietario de la cuenta.
 > - [x] Limitar el acceso a servidores, grupos o canales autorizados.
 > - [x] Mostrar el alcance exacto del permiso antes de conectarlo.
 > - [x] No capturar mensajes privados por defecto.
@@ -258,8 +284,8 @@ Pendientes de cierre externo:
 > 1. [x] Ninguna función de cámara o mensajería se activa sin consentimiento verificable.
 > 2. [x] No se evaden indicadores de privacidad del sistema o del hardware.
 > 3. [x] No se leen chats privados mediante scraping de ventanas, teclado o portapapeles.
-> 4. [ ] Cada acción sensible tiene permisos, auditoría y revocación.
+> 4. [x] Cada acción sensible tiene permisos, auditoría y revocación.
 > 5. [ ] Un agente conectado por VPN aparece en el dashboard y conserva reconexión segura.
-> 6. [ ] Las pruebas cubren permisos denegados, pérdida de red, revocación, expiración de tokens y eliminación de datos.
+> 6. [x] Las pruebas cubren permisos denegados, pérdida de red, revocación, expiración de tokens y eliminación de datos.
 
-**Estado:** las primeras iteraciones de A, B, C y D están implementadas con permisos, privacidad, autenticación, auditoría y eliminación controlada. Los puntos que siguen sin marcar requieren todavía integración OAuth/webhooks real, un modelo local de clasificación ambiental, VPN gestionada y pruebas completas de despliegue.
+**Estado:** las primeras iteraciones de A, B, C y D están implementadas con permisos, privacidad, autenticación, auditoría y eliminación controlada. El criterio de pruebas ya cubre denegaciones, pérdida de conectividad simulada, revocación, expiración y eliminación. El punto que sigue sin marcar requiere validar un agente real sobre una VPN gestionada; también queda pendiente un modelo local de clasificación ambiental.

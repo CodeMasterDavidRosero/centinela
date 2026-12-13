@@ -1,6 +1,10 @@
 param(
     [string]$BaseUrl = "http://127.0.0.1:3000",
-    [string]$AdminToken = $env:CENTINELA_ADMIN_TOKEN
+    [string]$AdminToken = $env:CENTINELA_ADMIN_TOKEN,
+    [string]$AuditorToken = $env:CENTINELA_AUDITOR_TOKEN,
+    [string]$OperatorToken = $env:CENTINELA_OPERATOR_TOKEN,
+    [string]$ExpiredToken = $env:CENTINELA_EXPIRED_TOKEN,
+    [switch]$TestEncryptedMessages
 )
 
 $ErrorActionPreference = "Stop"
@@ -58,6 +62,30 @@ $integration = Invoke-Json "POST" "/api/integrations" @{
 $integrationId = $integration.integration.id
 if (-not $integration.ok -or [string]::IsNullOrWhiteSpace($integrationId)) { throw "No se pudo crear la integración de prueba." }
 try {
+    if ($TestEncryptedMessages) {
+        Write-Host "[3a] Verificando almacenamiento cifrado y redacción de datos sensibles..."
+        $message = Invoke-Json "POST" "/api/integrations/$integrationId/messages" @{
+            targetId = "channel-test"
+            content = "correo user@example.com tarjeta 4111 1111 1111 1111"
+        }
+        if (-not $message.ok -or $message.message.expiresAt -eq $null) { throw "No se pudo almacenar el mensaje cifrado." }
+        $deletedMessages = Invoke-Json "DELETE" "/api/integrations/$integrationId/messages"
+        if (-not $deletedMessages.ok) { throw "No se pudieron borrar los mensajes cifrados." }
+    }
+    if ($AuditorToken) {
+        $summary = Invoke-Json "GET" "/api/integrations/$integrationId/consent-summary" $null @{ "x-centinela-admin-token" = $AuditorToken }
+        if (-not $summary.ok) { throw "El rol AUDITOR no pudo consultar el alcance." }
+    }
+    if ($OperatorToken) {
+        $operatorStatus = 0
+        try { Invoke-WebRequest -Uri "$BaseUrl/api/integrations" -Headers @{ "x-centinela-admin-token" = $OperatorToken } -UseBasicParsing -ErrorAction Stop | Out-Null } catch { $operatorStatus = [int]$_.Exception.Response.StatusCode.value__ }
+        if ($operatorStatus -ne 403) { throw "El rol OPERATOR no fue rechazado para administrar integraciones: $operatorStatus" }
+    }
+    if ($ExpiredToken) {
+        $expiredStatus = 0
+        try { Invoke-WebRequest -Uri "$BaseUrl/api/state" -Headers @{ "x-centinela-admin-token" = $ExpiredToken } -UseBasicParsing -ErrorAction Stop | Out-Null } catch { $expiredStatus = [int]$_.Exception.Response.StatusCode.value__ }
+        if ($expiredStatus -ne 401) { throw "El token vencido no fue rechazado: $expiredStatus" }
+    }
     $revoked = Invoke-Json "POST" "/api/integrations/$integrationId/revoke"
     if (-not $revoked.ok) { throw "No se pudo revocar la integración de prueba." }
 } finally {

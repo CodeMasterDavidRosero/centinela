@@ -34,6 +34,7 @@ from policy_enforcer import PolicyEnforcer
 from infraction_monitor import InfractionMonitor
 from camera_verification import CameraVerificationManager
 from location_manager import WindowsLocationManager
+from connection_state import ConnectionStateTracker
 
 
 class CentinelaClientAgent:
@@ -45,6 +46,7 @@ class CentinelaClientAgent:
         self.connection_state = "DISCONNECTED"
         self.last_connect_error = ""
         self.reconnect_count = 0
+        self.connection_tracker = ConnectionStateTracker()
         self.configuration_errors = validate_agent_configuration()
 
         # Raíz Tkinter oculta para gestionar overlays (Toasts y LockScreen) en el hilo principal
@@ -89,13 +91,17 @@ class CentinelaClientAgent:
         self.sio = socketio.Client(reconnection=True, reconnection_delay=2, reconnection_delay_max=10)
         self._register_socket_events()
 
+    def _sync_connection_state(self):
+        snapshot = self.connection_tracker.snapshot()
+        self.connection_state = snapshot["connectionState"]
+        self.last_connect_error = snapshot["lastConnectError"]
+        self.reconnect_count = snapshot["reconnectCount"]
+
     def _register_socket_events(self):
         @self.sio.event
         def connect():
-            if self.connection_state != "CONNECTED":
-                self.reconnect_count += 1
-            self.connection_state = "CONNECTED"
-            self.last_connect_error = ""
+            self.connection_tracker.connected()
+            self._sync_connection_state()
             payload = dict(self.identity)
             payload["isElevated"] = is_admin()
             payload["connectionState"] = self.connection_state
@@ -111,7 +117,8 @@ class CentinelaClientAgent:
 
         @self.sio.event
         def disconnect():
-            self.connection_state = "DISCONNECTED"
+            self.connection_tracker.disconnected()
+            self._sync_connection_state()
 
         @self.sio.on("cmd:toast")
         def on_cmd_toast(data):
@@ -392,8 +399,8 @@ class CentinelaClientAgent:
     def _socket_connect_loop(self):
         while True:
             if self.configuration_errors:
-                self.connection_state = "DISCONNECTED"
-                self.last_connect_error = ",".join(self.configuration_errors)
+                self.connection_tracker.disconnected(",".join(self.configuration_errors))
+                self._sync_connection_state()
                 time.sleep(5)
                 continue
             if not self.sio.connected:
@@ -404,8 +411,8 @@ class CentinelaClientAgent:
                         wait_timeout=5,
                     )
                 except Exception as exc:
-                    self.connection_state = "RECONNECTING"
-                    self.last_connect_error = type(exc).__name__
+                    self.connection_tracker.reconnecting(type(exc).__name__)
+                    self._sync_connection_state()
             time.sleep(5)
 
     def run(self):

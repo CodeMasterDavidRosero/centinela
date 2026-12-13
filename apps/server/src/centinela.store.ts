@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { Injectable } from '@nestjs/common';
-import { encryptChatContent } from './chat-security';
+import { encryptChatContent, encryptSecretContent } from './chat-security';
 
 export type ChatProvider = 'DISCORD' | 'WHATSAPP' | 'TELEGRAM';
 export type AdminRole = 'ADMIN' | 'OPERATOR' | 'AUDITOR';
@@ -23,7 +23,19 @@ export interface ChatIntegrationRecord {
   createdAt: string;
   lastUsedAt?: string;
   revokedAt?: string;
+  oauthCredentialCiphertext?: string;
+  oauthCredentialIv?: string;
+  oauthCredentialAuthTag?: string;
+  connectedAt?: string;
   status: 'ACTIVE' | 'REVOKED';
+}
+
+export interface OAuthStateRecord {
+  state: string;
+  integrationId: string;
+  provider: ChatProvider;
+  createdAt: number;
+  expiresAt: number;
 }
 
 export interface EncryptedChatMessageRecord {
@@ -143,6 +155,7 @@ export class CentinelaStoreService {
   public cameraSessions: Map<string, CameraSessionRecord> = new Map();
   public revokedStations: Set<string> = new Set();
   public chatMessages: EncryptedChatMessageRecord[] = [];
+  private readonly oauthStates = new Map<string, OAuthStateRecord>();
   public globalPolicy: GlobalPolicyState = {
     blockAdult: true,
     blockPurchases: true,
@@ -351,8 +364,34 @@ export class CentinelaStoreService {
     if (!record) return undefined;
     record.status = 'REVOKED';
     record.revokedAt = new Date().toISOString();
+    delete record.oauthCredentialCiphertext;
+    delete record.oauthCredentialIv;
+    delete record.oauthCredentialAuthTag;
+    delete record.connectedAt;
     this.saveToDisk();
     return record;
+  }
+
+  public publicChatIntegration(record: ChatIntegrationRecord) {
+    return {
+      id: record.id,
+      provider: record.provider,
+      connectionMethod: record.connectionMethod,
+      accountLabel: record.accountLabel,
+      scopes: record.scopes,
+      authorizedTargets: record.authorizedTargets,
+      retentionDays: record.retentionDays,
+      createdAt: record.createdAt,
+      lastUsedAt: record.lastUsedAt,
+      revokedAt: record.revokedAt,
+      connectedAt: record.connectedAt,
+      status: record.status,
+      oauthConnected: Boolean(record.oauthCredentialCiphertext),
+    };
+  }
+
+  public publicChatIntegrations() {
+    return this.chatIntegrations.map((record) => this.publicChatIntegration(record));
   }
 
   public deleteChatIntegration(id: string): boolean {
@@ -404,6 +443,38 @@ export class CentinelaStoreService {
     const deleted = before - this.chatMessages.length;
     if (deleted > 0) this.saveToDisk();
     return deleted;
+  }
+
+  public createOAuthState(integrationId: string, provider: ChatProvider): OAuthStateRecord {
+    const now = Date.now();
+    const state: OAuthStateRecord = {
+      state: crypto.randomBytes(32).toString('base64url'),
+      integrationId,
+      provider,
+      createdAt: now,
+      expiresAt: now + 10 * 60_000,
+    };
+    this.oauthStates.set(state.state, state);
+    return state;
+  }
+
+  public consumeOAuthState(stateValue: string, integrationId: string): OAuthStateRecord | undefined {
+    const state = this.oauthStates.get(stateValue);
+    this.oauthStates.delete(stateValue);
+    if (!state || state.integrationId !== integrationId || state.expiresAt <= Date.now()) return undefined;
+    return state;
+  }
+
+  public saveOAuthCredentials(integrationId: string, credentials: Record<string, unknown>): boolean {
+    const encrypted = encryptSecretContent(JSON.stringify(credentials));
+    const integration = this.chatIntegrations.find((item) => item.id === integrationId && item.status === 'ACTIVE');
+    if (!encrypted || !integration) return false;
+    integration.oauthCredentialCiphertext = encrypted.ciphertext;
+    integration.oauthCredentialIv = encrypted.iv;
+    integration.oauthCredentialAuthTag = encrypted.authTag;
+    integration.connectedAt = new Date().toISOString();
+    this.saveToDisk();
+    return true;
   }
 
   public createCameraSession(stationId: string, requestedBy: string): CameraSessionRecord {

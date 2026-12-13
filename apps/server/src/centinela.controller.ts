@@ -16,7 +16,7 @@ export class CentinelaController {
       stations: Array.from(this.store.stations.values()),
       infractions: this.store.infractions.slice(0, 100),
       policy: this.store.globalPolicy,
-      integrations: this.store.chatIntegrations,
+      integrations: this.store.publicChatIntegrations(),
     };
   }
 
@@ -173,7 +173,7 @@ export class CentinelaController {
   listIntegrations(@Headers('x-centinela-admin-token') token?: string) {
     this.requireAdmin(token, 'LIST_INTEGRATIONS');
     this.store.purgeExpiredChatMessages();
-    return this.store.chatIntegrations;
+    return this.store.publicChatIntegrations();
   }
 
   @Get('integrations/:id/consent-summary')
@@ -242,7 +242,7 @@ export class CentinelaController {
       outcome: 'ALLOWED',
       details: { provider, connectionMethod, scopes, authorizedTargets, retentionDays },
     });
-    return { ok: true, integration };
+    return { ok: true, integration: this.store.publicChatIntegration(integration) };
   }
 
   @Post('integrations/:id/messages')
@@ -255,6 +255,73 @@ export class CentinelaController {
     if (!record) return { ok: false, error: 'TARGET_NOT_AUTHORIZED_OR_ENCRYPTION_KEY_MISSING' };
     this.store.recordAudit({ actor, action: 'CHAT_MESSAGE_STORE', resource: record.id, outcome: 'ALLOWED', details: { integrationId: id, targetId, expiresAt: record.expiresAt } });
     return { ok: true, message: { id: record.id, integrationId: id, targetId, createdAt: record.createdAt, expiresAt: record.expiresAt } };
+  }
+
+  @Post('integrations/:id/oauth/start')
+  startOAuth(@Param('id') id: string, @Headers('x-centinela-admin-token') token?: string) {
+    const actor = this.requireAdmin(token, 'OAUTH_START');
+    const integration = this.store.chatIntegrations.find((item) => item.id === id && item.status === 'ACTIVE');
+    if (!integration) return { ok: false, error: 'INTEGRATION_NOT_FOUND_OR_REVOKED' };
+    if (integration.connectionMethod !== 'OAUTH') return { ok: false, error: 'INTEGRATION_IS_NOT_OAUTH' };
+    const prefix = `CENTINELA_${integration.provider}_OAUTH_`;
+    const authEndpoint = process.env[`${prefix}AUTH_URL`];
+    const clientId = process.env[`${prefix}CLIENT_ID`];
+    const redirectUri = process.env[`${prefix}REDIRECT_URI`];
+    if (!authEndpoint || !clientId || !redirectUri) return { ok: false, error: 'OAUTH_PROVIDER_CONFIG_MISSING' };
+    if (!this.isSecureOAuthUrl(authEndpoint) || !this.isSecureOAuthUrl(redirectUri, true)) {
+      return { ok: false, error: 'OAUTH_PROVIDER_CONFIG_MUST_USE_HTTPS' };
+    }
+    const oauthState = this.store.createOAuthState(id, integration.provider);
+    const authorizationUrl = new URL(authEndpoint);
+    authorizationUrl.searchParams.set('response_type', 'code');
+    authorizationUrl.searchParams.set('client_id', clientId);
+    authorizationUrl.searchParams.set('redirect_uri', redirectUri);
+    authorizationUrl.searchParams.set('scope', integration.scopes.join(' '));
+    authorizationUrl.searchParams.set('state', oauthState.state);
+    authorizationUrl.searchParams.set('prompt', 'consent');
+    this.store.recordAudit({ actor, action: 'OAUTH_START', resource: id, outcome: 'ALLOWED', details: { provider: integration.provider, scopes: integration.scopes, targets: integration.authorizedTargets } });
+    return { ok: true, authorizationUrl: authorizationUrl.toString(), stateExpiresAt: new Date(oauthState.expiresAt).toISOString() };
+  }
+
+  @Post('integrations/:id/oauth/callback')
+  async completeOAuth(@Param('id') id: string, @Body() body: any, @Headers('x-centinela-admin-token') token?: string) {
+    const actor = this.requireAdmin(token, 'OAUTH_CALLBACK');
+    const state = String(body?.state || '');
+    const code = String(body?.code || '');
+    if (!state || !code) return { ok: false, error: 'OAUTH_STATE_AND_CODE_REQUIRED' };
+    const oauthState = this.store.consumeOAuthState(state, id);
+    if (!oauthState) return { ok: false, error: 'OAUTH_STATE_INVALID_OR_EXPIRED' };
+    const prefix = `CENTINELA_${oauthState.provider}_OAUTH_`;
+    const tokenEndpoint = process.env[`${prefix}TOKEN_URL`];
+    const clientId = process.env[`${prefix}CLIENT_ID`];
+    const clientSecret = process.env[`${prefix}CLIENT_SECRET`];
+    const redirectUri = process.env[`${prefix}REDIRECT_URI`];
+    if (!tokenEndpoint || !clientId || !clientSecret || !redirectUri) return { ok: false, error: 'OAUTH_TOKEN_CONFIG_MISSING' };
+    if (!this.isSecureOAuthUrl(tokenEndpoint) || !this.isSecureOAuthUrl(redirectUri, true)) {
+      return { ok: false, error: 'OAUTH_PROVIDER_CONFIG_MUST_USE_HTTPS' };
+    }
+    try {
+      const response = await fetch(tokenEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri }),
+      });
+      if (!response.ok) return { ok: false, error: 'OAUTH_TOKEN_EXCHANGE_FAILED', providerStatus: response.status };
+      const payload = await response.json() as any;
+      if (!payload.access_token && !payload.refresh_token) return { ok: false, error: 'OAUTH_TOKEN_RESPONSE_INVALID' };
+      const saved = this.store.saveOAuthCredentials(id, {
+        accessToken: payload.access_token,
+        refreshToken: payload.refresh_token,
+        tokenType: payload.token_type,
+        expiresIn: payload.expires_in,
+      });
+      if (!saved) return { ok: false, error: 'OAUTH_CREDENTIAL_ENCRYPTION_KEY_MISSING' };
+      this.store.recordAudit({ actor, action: 'OAUTH_CALLBACK', resource: id, outcome: 'ALLOWED', details: { provider: oauthState.provider } });
+      return { ok: true, connected: true };
+    } catch (error) {
+      this.store.recordAudit({ actor, action: 'OAUTH_CALLBACK', resource: id, outcome: 'DENIED', details: { reason: error instanceof Error ? error.name : 'NETWORK_ERROR' } });
+      return { ok: false, error: 'OAUTH_TOKEN_EXCHANGE_NETWORK_ERROR' };
+    }
   }
 
   @Delete('integrations/:id/messages')
@@ -276,7 +343,7 @@ export class CentinelaController {
       resource: id,
       outcome: 'ALLOWED',
     });
-    return { ok: true, integration };
+    return { ok: true, integration: this.store.publicChatIntegration(integration) };
   }
 
   @Delete('integrations/:id')
@@ -304,6 +371,16 @@ export class CentinelaController {
     }
     this.store.recordAudit({ actor: 'http', action, outcome: 'DENIED' });
     throw new UnauthorizedException('Admin authentication required');
+  }
+
+  private isSecureOAuthUrl(value: string, allowLocalHttp = false): boolean {
+    try {
+      const url = new URL(value);
+      if (url.protocol === 'https:') return true;
+      return allowLocalHttp && url.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+    } catch {
+      return false;
+    }
   }
 
   private roleAllows(role: 'ADMIN' | 'OPERATOR' | 'AUDITOR', action: string): boolean {
