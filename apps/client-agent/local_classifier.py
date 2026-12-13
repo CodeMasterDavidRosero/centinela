@@ -6,6 +6,7 @@ Frames are never written to disk or returned from this module.
 """
 
 from collections import defaultdict
+import hashlib
 from pathlib import Path
 from typing import Iterable
 
@@ -30,15 +31,19 @@ class LocalEnvironmentalClassifier:
         labels: Iterable[str] = (),
         min_confidence: float = 0.70,
         input_size: int = 224,
+        expected_sha256: str = "",
     ):
         self.model_path = model_path
         self.labels = tuple(label.strip().upper() for label in labels if label.strip())
         self.min_confidence = max(0.0, min(1.0, float(min_confidence)))
         self.input_size = max(32, int(input_size))
+        self.expected_sha256 = expected_sha256.strip().lower()
         self.net = None
         if cv2 is None or not model_path or not self.labels:
             return
         if not Path(model_path).is_file():
+            return
+        if self.expected_sha256 and self._sha256(model_path) != self.expected_sha256:
             return
         try:
             self.net = cv2.dnn.readNetFromONNX(model_path)
@@ -105,3 +110,11 @@ class LocalEnvironmentalClassifier:
             "confidence": 0.0,
             "evidenceAuthorized": False,
         }
+
+    @staticmethod
+    def _sha256(model_path: str) -> str:
+        digest = hashlib.sha256()
+        with open(model_path, "rb") as model_file:
+            for chunk in iter(lambda: model_file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()

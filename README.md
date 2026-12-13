@@ -111,6 +111,7 @@ CENTINELA_LOCATION_ENABLED=false
 CENTINELA_CHAT_DATA_KEY=<32-bytes-en-hex-o-base64>
 # Clasificación ambiental opcional en el cliente; sin modelo devuelve INDETERMINADO
 CENTINELA_CAMERA_MODEL=<ruta-a-modelo-onnx-aprobado>
+CENTINELA_CAMERA_MODEL_SHA256=<sha256-del-modelo-onnx>
 CENTINELA_CAMERA_LABELS=AULA,EXTERIOR,INTERIOR_NO_CLASIFICADO
 CENTINELA_CAMERA_MIN_CONFIDENCE=0.70
 # OAuth oficial (configura solo el proveedor que vaya a usarse)

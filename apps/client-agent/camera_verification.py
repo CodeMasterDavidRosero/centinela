@@ -33,6 +33,7 @@ class CameraVerificationManager:
         on_result: Callable[[dict], None],
         on_audit: Callable[[str, dict], None],
         model_path: str = "",
+        model_sha256: str = "",
         model_labels=(),
         model_min_confidence: float = 0.70,
     ):
@@ -41,6 +42,7 @@ class CameraVerificationManager:
         self.camera_index = camera_index
         self.classifier = LocalEnvironmentalClassifier(
             model_path=model_path,
+            expected_sha256=model_sha256,
             labels=model_labels,
             min_confidence=model_min_confidence,
         )

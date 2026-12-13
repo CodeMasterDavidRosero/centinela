@@ -14,6 +14,7 @@ SHARED_AGENT_TOKEN = os.environ.get("CENTINELA_AGENT_TOKEN", "")
 CAMERA_ENABLED = os.environ.get("CENTINELA_CAMERA_ENABLED", "false").lower() == "true"
 CAMERA_INDEX = int(os.environ.get("CENTINELA_CAMERA_INDEX", "0"))
 CAMERA_MODEL_PATH = os.environ.get("CENTINELA_CAMERA_MODEL", "").strip()
+CAMERA_MODEL_SHA256 = os.environ.get("CENTINELA_CAMERA_MODEL_SHA256", "").strip().lower()
 CAMERA_LABELS = tuple(filter(None, (value.strip() for value in os.environ.get("CENTINELA_CAMERA_LABELS", "").split(","))))
 try:
     CAMERA_MIN_CONFIDENCE = max(0.0, min(1.0, float(os.environ.get("CENTINELA_CAMERA_MIN_CONFIDENCE", "0.70"))))
