@@ -189,6 +189,16 @@ Si el túnel está activo en la misma máquina, la URL se detecta automáticamen
 .\scripts\verify-active-ngrok.ps1
 ```
 
+Cuando exista una VPN real, valida que el agente esté visible y reconectado:
+
+```powershell
+.\scripts\verify-vpn-agent.ps1 `
+  -ServerUrl https://<direccion-vpn>:3000 `
+  -StationId PC-01
+```
+
+El verificador exige HTTPS, una dirección privada/VPN o DNS controlado, estado `ONLINE/CONNECTED` y un `lastSeen` reciente. No marca la aceptación hasta ejecutarse contra una VPN real.
+
 También puedes iniciar el túnel desde el proyecto con:
 
 ```powershell
