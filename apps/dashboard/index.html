@@ -26,6 +26,18 @@
   </header>
 
   <main class="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <section class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">🔐 Integraciones autorizadas</h2>
+          <p class="text-xs text-slate-500">OAuth, alcance consentido, revocación y eliminación de datos.</p>
+        </div>
+        <button onclick="loadIntegrations()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold px-3 py-1.5 rounded-lg">↻ Actualizar</button>
+      </div>
+      <div id="connectionSummary" class="grid grid-cols-1 md:grid-cols-4 gap-2"></div>
+      <div id="integrationsGrid" class="grid grid-cols-1 xl:grid-cols-2 gap-3"></div>
+    </section>
+
     <section class="lg:col-span-8 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-bold uppercase tracking-wider text-slate-400">🖥️ Estaciones Conectadas (<span id="stationCount">0</span>)</h2>
@@ -67,6 +79,7 @@
       extraHeaders: { 'x-centinela-admin-token': ADMIN_TOKEN },
     });
     let currentPolicy = { blockAdult: true, blockPurchases: true, strictMode: true };
+    let currentStations = [];
 
     function fmtTime(sec) {
       if (!sec || sec <= 0) return 'LIBRE';
@@ -90,9 +103,11 @@
 
     socket.on('admin:stations_state', (state) => {
       const stations = state.stations || [];
+      currentStations = stations;
       const infractions = state.infractions || [];
       if (state.policy) currentPolicy = state.policy;
       renderPolicyButtons();
+      renderConnectionSummary(stations);
 
       document.getElementById('stationCount').textContent = stations.length;
       document.getElementById('infCount').textContent = infractions.length;
@@ -161,6 +176,112 @@
       if (data.screenshotUrl) openModal(SERVER_URL + data.screenshotUrl);
     });
 
+    async function apiRequest(path, options = {}) {
+      const response = await fetch(`${SERVER_URL}${path}`, {
+        ...options,
+        headers: { ...(options.headers || {}), 'x-centinela-admin-token': ADMIN_TOKEN },
+      });
+      if (response.status === 401) throw new Error('Token administrativo inválido o vencido');
+      return response.json();
+    }
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>'"]/g, (character) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;',
+      }[character]));
+    }
+
+    function renderConnectionSummary(stations) {
+      const online = stations.filter((station) => station.status === 'ONLINE' || station.status === 'IN_SESSION' || station.status === 'LOCKED').length;
+      const connected = stations.filter((station) => station.connectionState === 'CONNECTED').length;
+      const reconnecting = stations.filter((station) => station.connectionState === 'RECONNECTING').length;
+      const secure = stations.filter((station) => String(station.serverUrl || '').startsWith('https://')).length;
+      document.getElementById('connectionSummary').innerHTML = [
+        ['Agentes visibles', stations.length, 'text-slate-200'],
+        ['Online', `${online}/${stations.length}`, 'text-emerald-300'],
+        ['Conectados', `${connected}/${stations.length}`, 'text-sky-300'],
+        ['TLS/VPN · reconectando', `${secure} · ${reconnecting}`, reconnecting ? 'text-amber-300' : 'text-violet-300'],
+      ].map(([label, value, color]) => `<div class="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2"><div class="text-[10px] uppercase tracking-wider text-slate-500">${label}</div><div class="font-mono font-bold ${color}">${value}</div></div>`).join('');
+    }
+
+    function renderIntegrations(integrations) {
+      const grid = document.getElementById('integrationsGrid');
+      if (!integrations.length) {
+        grid.innerHTML = '<div class="text-xs text-slate-500 border border-dashed border-slate-700 rounded-xl p-5">No hay integraciones registradas.</div>';
+        return;
+      }
+      grid.innerHTML = integrations.map((item) => {
+        const statusClass = item.status === 'ACTIVE' ? (item.oauthConnected ? 'text-emerald-300' : 'text-amber-300') : 'text-slate-500';
+        const statusText = item.status === 'REVOKED' ? 'REVOCADA' : (item.oauthConnected ? 'CONECTADA' : 'PENDIENTE');
+        const scopes = (item.scopes || []).map(escapeHtml).join(', ');
+        const targets = (item.authorizedTargets || []).map(escapeHtml).join(', ');
+        return `<article class="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
+          <div class="flex items-start justify-between gap-3"><div><div class="font-bold text-white">${escapeHtml(item.accountLabel)}</div><div class="text-[11px] text-slate-500">${escapeHtml(item.provider)} · ${escapeHtml(item.connectionMethod)}</div></div><span class="text-xs font-bold ${statusClass}">${statusText}</span></div>
+          <div class="text-[11px] text-slate-400"><div><span class="text-slate-600">Scopes:</span> ${scopes || 'ninguno'}</div><div><span class="text-slate-600">Destinos:</span> ${targets || 'ninguno'}</div><div><span class="text-slate-600">Retención:</span> ${item.retentionDays} días${item.connectedAt ? ` · conectada ${new Date(item.connectedAt).toLocaleString()}` : ''}</div></div>
+          <div class="flex flex-wrap gap-2 pt-1">
+            ${item.status === 'ACTIVE' && item.connectionMethod === 'OAUTH' && !item.oauthConnected ? `<button data-integration-action="connect" data-integration-id="${escapeHtml(item.id)}" class="bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs font-semibold px-2 py-1 rounded-lg">Conectar OAuth</button>` : ''}
+            ${item.status === 'ACTIVE' ? `<button data-integration-action="revoke" data-integration-id="${escapeHtml(item.id)}" class="bg-amber-600/20 border border-amber-500/40 text-amber-300 text-xs font-semibold px-2 py-1 rounded-lg">Revocar</button>` : ''}
+            <button data-integration-action="delete" data-integration-id="${escapeHtml(item.id)}" class="bg-rose-600/20 border border-rose-500/40 text-rose-300 text-xs font-semibold px-2 py-1 rounded-lg">Borrar datos</button>
+          </div>
+        </article>`;
+      }).join('');
+      grid.querySelectorAll('[data-integration-action]').forEach((button) => button.addEventListener('click', () => {
+        const action = button.dataset.integrationAction;
+        const id = button.dataset.integrationId;
+        if (action === 'connect') startOAuth(id);
+        if (action === 'revoke') revokeIntegration(id);
+        if (action === 'delete') deleteIntegration(id);
+      }));
+    }
+
+    async function loadIntegrations() {
+      try {
+        const data = await apiRequest('/api/integrations');
+        renderIntegrations(Array.isArray(data) ? data : []);
+      } catch (error) {
+        document.getElementById('integrationsGrid').innerHTML = `<div class="text-xs text-rose-300">No se pudieron cargar las integraciones: ${escapeHtml(error.message)}</div>`;
+      }
+    }
+
+    async function startOAuth(integrationId) {
+      try {
+        const data = await apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}/oauth/start`, { method: 'POST' });
+        if (!data.ok) throw new Error(data.error || 'No se pudo iniciar OAuth');
+        localStorage.setItem('centinela_oauth_integration', integrationId);
+        window.location.assign(data.authorizationUrl);
+      } catch (error) { alert(`OAuth: ${error.message}`); }
+    }
+
+    async function handleOAuthCallback() {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get('code');
+      const state = params.get('state');
+      const integrationId = localStorage.getItem('centinela_oauth_integration');
+      if (!code || !state || !integrationId) return;
+      try {
+        const data = await apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}/oauth/callback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, state }) });
+        if (!data.ok) throw new Error(data.error || 'No se pudo completar OAuth');
+        alert('Integración OAuth conectada correctamente.');
+        loadIntegrations();
+      } catch (error) { alert(`OAuth: ${error.message}`); }
+      localStorage.removeItem('centinela_oauth_integration');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
+    async function revokeIntegration(integrationId) {
+      if (!confirm('¿Revocar esta integración y eliminar sus credenciales?')) return;
+      const data = await apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}/revoke`, { method: 'POST' });
+      if (!data.ok) alert(data.error || 'No se pudo revocar');
+      await loadIntegrations();
+    }
+
+    async function deleteIntegration(integrationId) {
+      if (!confirm('¿Borrar la integración y todos sus mensajes almacenados?')) return;
+      const data = await apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}`, { method: 'DELETE' });
+      if (!data.ok) alert(data.error || 'No se pudo borrar');
+      await loadIntegrations();
+    }
+
     function sessionCmd(targetStationId, action, durationMinutes = 0) {
       socket.emit('admin:dispatch_session', { targetStationId, action, durationMinutes });
     }
@@ -208,6 +329,10 @@
     function closeModal() {
       document.getElementById('imgModal').classList.add('hidden');
     }
+
+    renderConnectionSummary([]);
+    loadIntegrations();
+    handleOAuthCallback();
   </script>
 </body>
 </html>

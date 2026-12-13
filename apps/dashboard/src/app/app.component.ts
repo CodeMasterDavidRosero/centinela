@@ -49,6 +49,37 @@ import { io, Socket } from 'socket.io-client';
 
       <!-- Main Grid -->
       <main class="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section class="lg:col-span-12 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Integraciones autorizadas</h2>
+              <p class="text-xs text-slate-500">OAuth, alcance consentido, revocación y eliminación de datos.</p>
+            </div>
+            <button (click)="loadIntegrations()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold px-3 py-1.5 rounded-lg">Actualizar</button>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2"><div class="text-[10px] uppercase tracking-wider text-slate-500">Agentes visibles</div><div class="font-mono font-bold text-slate-200">{{ stations.length }}</div></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2"><div class="text-[10px] uppercase tracking-wider text-slate-500">Online</div><div class="font-mono font-bold text-emerald-300">{{ onlineStations }}/{{ stations.length }}</div></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2"><div class="text-[10px] uppercase tracking-wider text-slate-500">Conectados</div><div class="font-mono font-bold text-sky-300">{{ connectedStations }}/{{ stations.length }}</div></div>
+            <div class="bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2"><div class="text-[10px] uppercase tracking-wider text-slate-500">TLS/VPN · reconectando</div><div class="font-mono font-bold text-violet-300">{{ secureStations }} · {{ reconnectingStations }}</div></div>
+          </div>
+          <div *ngIf="integrations.length === 0" class="text-xs text-slate-500 border border-dashed border-slate-700 rounded-xl p-5">No hay integraciones registradas.</div>
+          <div class="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <article *ngFor="let integration of integrations" class="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
+              <div class="flex items-start justify-between gap-3">
+                <div><div class="font-bold text-white">{{ integration.accountLabel }}</div><div class="text-[11px] text-slate-500">{{ integration.provider }} · {{ integration.connectionMethod }}</div></div>
+                <span class="text-xs font-bold" [class.text-emerald-300]="integration.status === 'ACTIVE' && integration.oauthConnected" [class.text-amber-300]="integration.status === 'ACTIVE' && !integration.oauthConnected" [class.text-slate-500]="integration.status !== 'ACTIVE'">{{ integration.status !== 'ACTIVE' ? 'REVOCADA' : (integration.oauthConnected ? 'CONECTADA' : 'PENDIENTE') }}</span>
+              </div>
+              <div class="text-[11px] text-slate-400"><div><span class="text-slate-600">Scopes:</span> {{ integration.scopes?.join(', ') }}</div><div><span class="text-slate-600">Destinos:</span> {{ integration.authorizedTargets?.join(', ') }}</div><div><span class="text-slate-600">Retención:</span> {{ integration.retentionDays }} días<span *ngIf="integration.connectedAt"> · {{ integration.connectedAt | date:'short' }}</span></div></div>
+              <div class="flex flex-wrap gap-2 pt-1">
+                <button *ngIf="integration.status === 'ACTIVE' && integration.connectionMethod === 'OAUTH' && !integration.oauthConnected" (click)="startOAuth(integration.id)" class="bg-sky-600/20 border border-sky-500/40 text-sky-300 text-xs font-semibold px-2 py-1 rounded-lg">Conectar OAuth</button>
+                <button *ngIf="integration.status === 'ACTIVE'" (click)="revokeIntegration(integration.id)" class="bg-amber-600/20 border border-amber-500/40 text-amber-300 text-xs font-semibold px-2 py-1 rounded-lg">Revocar</button>
+                <button (click)="deleteIntegration(integration.id)" class="bg-rose-600/20 border border-rose-500/40 text-rose-300 text-xs font-semibold px-2 py-1 rounded-lg">Borrar datos</button>
+              </div>
+            </article>
+          </div>
+        </section>
+
         <!-- Columna Izquierda: Estaciones Conectadas (8 cols) -->
         <section class="lg:col-span-8 space-y-4">
           <div class="flex items-center justify-between">
@@ -98,6 +129,11 @@ import { io, Socket } from 'socket.io-client';
                     <span class="text-slate-400">⚙️ CPU / RAM:</span>
                     <span class="font-mono text-slate-200">{{ st.cpuPercent }}% / {{ st.ramPercent }}%</span>
                   </div>
+                  <div class="flex justify-between">
+                    <span class="text-slate-400">Conexión:</span>
+                    <span class="font-mono" [class.text-emerald-300]="st.connectionState === 'CONNECTED'" [class.text-amber-300]="st.connectionState !== 'CONNECTED'">{{ st.connectionState || st.status }} · reconexiones {{ st.reconnectCount || 0 }}</span>
+                  </div>
+                  <div class="truncate text-slate-300"><span class="text-slate-500">Servidor:</span> {{ st.serverUrl || 'No informado' }}</div>
                   <div class="truncate text-slate-300">
                     <span class="text-slate-500">🪟 Ventana:</span> {{ st.activeWindowTitle || 'Escritorio / Inactivo' }}
                   </div>
@@ -194,15 +230,18 @@ import { io, Socket } from 'socket.io-client';
 })
 export class AppComponent implements OnInit, OnDestroy {
   serverUrl = 'http://localhost:3000';
+  adminToken = localStorage.getItem('centinela_admin_token') || window.prompt('Token administrativo de Centinela:') || '';
   socket!: Socket;
   stations: any[] = [];
   infractions: any[] = [];
+  integrations: any[] = [];
   policy: any = { blockAdult: true, blockPurchases: true, strictMode: true };
   broadcastMessage = '';
   selectedScreenshot: string | null = null;
 
   ngOnInit() {
-    this.socket = io(this.serverUrl);
+    if (this.adminToken) localStorage.setItem('centinela_admin_token', this.adminToken);
+    this.socket = io(this.serverUrl, { auth: { token: this.adminToken }, extraHeaders: { 'x-centinela-admin-token': this.adminToken } });
     this.socket.on('admin:stations_state', (state: any) => {
       this.stations = state.stations || [];
       this.infractions = state.infractions || [];
@@ -213,6 +252,82 @@ export class AppComponent implements OnInit, OnDestroy {
         this.selectedScreenshot = this.serverUrl + data.screenshotUrl;
       }
     });
+    this.loadIntegrations();
+    this.handleOAuthCallback();
+  }
+
+  get onlineStations() {
+    return this.stations.filter((station) => ['ONLINE', 'IN_SESSION', 'LOCKED'].includes(station.status)).length;
+  }
+
+  get connectedStations() {
+    return this.stations.filter((station) => station.connectionState === 'CONNECTED').length;
+  }
+
+  get reconnectingStations() {
+    return this.stations.filter((station) => station.connectionState === 'RECONNECTING').length;
+  }
+
+  get secureStations() {
+    return this.stations.filter((station) => String(station.serverUrl || '').startsWith('https://')).length;
+  }
+
+  private async apiRequest(path: string, init: RequestInit = {}) {
+    const response = await fetch(`${this.serverUrl}${path}`, {
+      ...init,
+      headers: { ...(init.headers || {}), 'x-centinela-admin-token': this.adminToken },
+    });
+    if (response.status === 401) throw new Error('Token administrativo inválido o vencido');
+    return response.json();
+  }
+
+  async loadIntegrations() {
+    try {
+      const data = await this.apiRequest('/api/integrations');
+      this.integrations = Array.isArray(data) ? data : [];
+    } catch (error: any) {
+      this.integrations = [];
+      console.error('No se pudieron cargar las integraciones', error);
+    }
+  }
+
+  async startOAuth(integrationId: string) {
+    try {
+      const data = await this.apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}/oauth/start`, { method: 'POST' });
+      if (!data.ok) throw new Error(data.error || 'No se pudo iniciar OAuth');
+      localStorage.setItem('centinela_oauth_integration', integrationId);
+      window.location.assign(data.authorizationUrl);
+    } catch (error: any) { window.alert(`OAuth: ${error.message}`); }
+  }
+
+  async handleOAuthCallback() {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    const integrationId = localStorage.getItem('centinela_oauth_integration');
+    if (!code || !state || !integrationId) return;
+    try {
+      const data = await this.apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}/oauth/callback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, state }) });
+      if (!data.ok) throw new Error(data.error || 'No se pudo completar OAuth');
+      window.alert('Integración OAuth conectada correctamente.');
+      await this.loadIntegrations();
+    } catch (error: any) { window.alert(`OAuth: ${error.message}`); }
+    localStorage.removeItem('centinela_oauth_integration');
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  async revokeIntegration(integrationId: string) {
+    if (!window.confirm('¿Revocar esta integración y eliminar sus credenciales?')) return;
+    const data = await this.apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}/revoke`, { method: 'POST' });
+    if (!data.ok) window.alert(data.error || 'No se pudo revocar');
+    await this.loadIntegrations();
+  }
+
+  async deleteIntegration(integrationId: string) {
+    if (!window.confirm('¿Borrar la integración y todos sus mensajes almacenados?')) return;
+    const data = await this.apiRequest(`/api/integrations/${encodeURIComponent(integrationId)}`, { method: 'DELETE' });
+    if (!data.ok) window.alert(data.error || 'No se pudo borrar');
+    await this.loadIntegrations();
   }
 
   ngOnDestroy() {

@@ -208,6 +208,8 @@ También puedes iniciar el túnel desde el proyecto con:
 
 El servidor ya incluye el flujo OAuth genérico de autorización e intercambio de código para un proveedor oficial configurado, con estado de un solo uso, expiración de 10 minutos, cifrado de tokens y revocación. Todavía deben configurarse y aprobarse las credenciales y scopes reales de cada proveedor. También se añadieron diagnóstico de conexión, validación de configuración al iniciar, límites básicos de acceso, tokens con caducidad, revocación por estación, cifrado de mensajes y roles administrativos.
 
+El dashboard muestra las integraciones autorizadas con su proveedor, scopes, destinos, retención y estado de conexión. Desde la consola se puede iniciar OAuth, revocar una integración y borrar sus datos almacenados. También muestra el resumen de agentes visibles, conexiones activas, reconexiones y estaciones que usan transporte TLS/VPN. El callback OAuth regresa al dashboard configurado en `CENTINELA_*_OAUTH_REDIRECT_URI` y completa el intercambio sin mostrar tokens al navegador.
+
 Pendientes de cierre externo:
 
 - Conectar credenciales y revisión de permisos de cada proveedor OAuth/bot/webhook.
